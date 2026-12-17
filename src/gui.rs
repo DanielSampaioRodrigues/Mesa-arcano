@@ -240,6 +240,8 @@ pub fn run(config: &Config, log_receiver: mpsc::Receiver<String>) {
     but_toggle.set_callback(toggle_server);
 
     app.run().expect("Failed to run Gui!");
+    #[cfg(target_os = "windows")]
+    crate::input::autopilot_device_win::soltar_teclas();
 
     // TODO: Remove when https://github.com/fltk-rs/fltk-rs/issues/1480 is fixed
     // this is required to drop the callback and do a graceful shutdown of the web server

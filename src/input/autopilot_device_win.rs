@@ -3,6 +3,8 @@ use winapi::shared::windef::{HWND, POINT};
 use winapi::um::processthreadsapi::GetCurrentThreadId;
 use winapi::um::winuser::*;
 
+use std::sync::Mutex;
+
 use tracing::warn;
 
 use crate::input::autopilot_device::AutoPilotDevice;
@@ -62,12 +64,50 @@ fn ativar_janela(alvo: HWND) -> bool {
     }
 }
 
+const MAX_DEDOS: usize = 5;
+
+/// Teclas que o iPad apertou e ainda não soltou, para nenhuma ficar presa no PC.
+static TECLAS_PRESAS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// Solta tudo o que o iPad deixou apertado. Chamada quando ele desconecta e ao fechar o programa.
+pub fn soltar_teclas() {
+    let presas = std::mem::take(&mut *TECLAS_PRESAS.lock().unwrap());
+    for vk in presas {
+        send_vk(vk, false);
+    }
+}
+
+fn vk_da_tecla(event: &KeyboardEvent) -> Option<u8> {
+    let vk = match event.key.as_str() {
+        " " => VK_SPACE,
+        "Control" => VK_CONTROL,
+        "Shift" => VK_SHIFT,
+        "Alt" => VK_MENU,
+        "Meta" => VK_LWIN,
+        _ => {
+            let mut chars = event.key.encode_utf16();
+            let (Some(c), None) = (chars.next(), chars.next()) else {
+                return None;
+            };
+            let scan = unsafe { VkKeyScanW(c) };
+            if scan == -1 {
+                return None;
+            }
+            (scan & 0xff) as i32
+        }
+    };
+    Some(vk as u8)
+}
+
 pub struct WindowsInput {
     capturable: Box<dyn Capturable>,
     autopilot_device: AutoPilotDevice,
     pointer_device_handle: *mut HSYNTHETICPOINTERDEVICE__,
     touch_device_handle: *mut HSYNTHETICPOINTERDEVICE__,
-    multitouch_map: std::collections::HashMap<i64, POINTER_TYPE_INFO>,
+    // posição = número do dedo para o Windows (0 a 4); guarda o id do iPad e o último estado
+    dedos: [Option<(i64, POINTER_TYPE_INFO)>; MAX_DEDOS],
+    caneta_encostada: bool,
+    avisou_toque: bool,
     janela_do_desenho: HWND,
     // o programa não pôde ser ativado: as teclas são descartadas
     bloqueado: bool,
@@ -82,10 +122,107 @@ impl WindowsInput {
                 autopilot_device: AutoPilotDevice::new(capturable),
                 pointer_device_handle: CreateSyntheticPointerDevice(PT_PEN, 1, 1),
                 touch_device_handle: CreateSyntheticPointerDevice(PT_TOUCH, 5, 1),
-                multitouch_map: std::collections::HashMap::new(),
+                dedos: [None; MAX_DEDOS],
+                caneta_encostada: false,
+                avisou_toque: false,
                 janela_do_desenho: std::ptr::null_mut(),
                 bloqueado: false,
             }
+        }
+    }
+}
+
+impl WindowsInput {
+    /// Cada chamada ao Windows precisa trazer todos os dedos que estão na tela, com números
+    /// pequenos e sem repetir o "encostou" de quem já estava encostado. Toque cancelado pelo
+    /// iPad (palma da mão, por exemplo) tem que sair da tela; senão vira um dedo fantasma.
+    fn send_touch(&mut self, event: &PointerEvent, x: i32, y: i32) {
+        let atual = self
+            .dedos
+            .iter()
+            .position(|d| matches!(d, Some((id, _)) if *id == event.pointer_id));
+        const ENCOSTADO: u32 = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+        let (posicao, flags) = match (&event.event_type, atual) {
+            (PointerEventType::DOWN, None) if !self.caneta_encostada => {
+                match self.dedos.iter().position(|d| d.is_none()) {
+                    Some(livre) => (livre, POINTER_FLAG_DOWN | ENCOSTADO),
+                    None => return,
+                }
+            }
+            (PointerEventType::DOWN | PointerEventType::MOVE, Some(i)) => {
+                (i, POINTER_FLAG_UPDATE | ENCOSTADO)
+            }
+            (PointerEventType::UP, Some(i)) => (i, POINTER_FLAG_UP),
+            (
+                PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT,
+                Some(i),
+            ) => (i, POINTER_FLAG_UP | POINTER_FLAG_CANCELED),
+            _ => return,
+        };
+
+        unsafe {
+            let mut toque: POINTER_TOUCH_INFO = std::mem::zeroed();
+            toque.pointerInfo.pointerType = PT_TOUCH;
+            toque.pointerInfo.pointerId = posicao as u32;
+            toque.pointerInfo.pointerFlags = flags;
+            toque.pointerInfo.ptPixelLocation = POINT { x, y };
+            toque.touchFlags = TOUCH_FLAG_NONE;
+            toque.touchMask = TOUCH_MASK_PRESSURE;
+            toque.pressure = 512;
+            let mut info = POINTER_TYPE_INFO {
+                type_: PT_TOUCH,
+                u: std::mem::zeroed(),
+            };
+            *info.u.touchInfo_mut() = toque;
+            self.dedos[posicao] = Some((event.pointer_id, info));
+            self.injetar_dedos();
+
+            if flags & POINTER_FLAG_UP != 0 {
+                self.dedos[posicao] = None;
+            } else if let Some((_, info)) = &mut self.dedos[posicao] {
+                info.u.touchInfo_mut().pointerInfo.pointerFlags = POINTER_FLAG_UPDATE | ENCOSTADO;
+            }
+        }
+    }
+
+    fn injetar_dedos(&mut self) {
+        let todos: Vec<POINTER_TYPE_INFO> =
+            self.dedos.iter().flatten().map(|(_, info)| *info).collect();
+        if todos.is_empty() {
+            return;
+        }
+        let ok = unsafe {
+            InjectSyntheticPointerInput(self.touch_device_handle, todos.as_ptr(), todos.len() as u32)
+        };
+        if ok == 0 && !self.avisou_toque {
+            self.avisou_toque = true;
+            warn!(
+                "O Windows recusou um toque dos dedos: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+
+    /// Tira da tela todos os dedos. Usada quando a caneta encosta e quando o iPad desconecta.
+    fn soltar_dedos(&mut self) {
+        for (_, info) in self.dedos.iter_mut().flatten() {
+            unsafe {
+                info.u.touchInfo_mut().pointerInfo.pointerFlags =
+                    POINTER_FLAG_UP | POINTER_FLAG_CANCELED;
+            }
+        }
+        self.injetar_dedos();
+        self.dedos = [None; MAX_DEDOS];
+    }
+}
+
+impl Drop for WindowsInput {
+    fn drop(&mut self) {
+        self.soltar_dedos();
+        soltar_teclas();
+        unsafe {
+            DestroySyntheticPointerDevice(self.pointer_device_handle);
+            DestroySyntheticPointerDevice(self.touch_device_handle);
         }
     }
 }
@@ -144,6 +281,17 @@ impl InputDevice for WindowsInput {
         }
         match event.pointer_type {
             PointerType::Pen => {
+                match event.event_type {
+                    PointerEventType::DOWN => {
+                        self.caneta_encostada = true;
+                        self.soltar_dedos();
+                    }
+                    PointerEventType::UP
+                    | PointerEventType::CANCEL
+                    | PointerEventType::LEAVE
+                    | PointerEventType::OUT => self.caneta_encostada = false,
+                    _ => {}
+                }
                 unsafe {
                     let mut pointer_type_info = POINTER_TYPE_INFO {
                         type_: PT_PEN,
@@ -181,54 +329,7 @@ impl InputDevice for WindowsInput {
                     InjectSyntheticPointerInput(self.pointer_device_handle, &pointer_type_info, 1);
                 }
             }
-            PointerType::Touch => {
-                unsafe {
-                    let mut pointer_type_info = POINTER_TYPE_INFO {
-                        type_: PT_TOUCH,
-                        u: std::mem::zeroed(),
-                    };
-
-                    let mut pointer_touch_info: POINTER_TOUCH_INFO = std::mem::zeroed();
-                    pointer_touch_info.pointerInfo = std::mem::zeroed();
-                    pointer_touch_info.pointerInfo.pointerType = PT_TOUCH;
-                    pointer_touch_info.pointerInfo.pointerFlags = pointer_flags;
-                    pointer_touch_info.pointerInfo.pointerId = event.pointer_id as u32; //event.pointer_id as u32; Using the actual pointer id causes errors in the touch injection
-                    pointer_touch_info.pointerInfo.ptPixelLocation = POINT { x, y };
-                    pointer_touch_info.touchFlags = TOUCH_FLAG_NONE;
-                    pointer_touch_info.touchMask = TOUCH_MASK_PRESSURE;
-                    pointer_touch_info.pressure = (event.pressure * 1024f64) as u32;
-
-                    pointer_touch_info.pointerInfo.ButtonChangeType = button_change_type;
-
-                    *pointer_type_info.u.touchInfo_mut() = pointer_touch_info;
-                    self.multitouch_map
-                        .insert(event.pointer_id, pointer_type_info);
-                    let len = self.multitouch_map.len();
-
-                    let mut pointer_type_info_vec: Vec<POINTER_TYPE_INFO> = Vec::new();
-                    for (_i, info) in self.multitouch_map.iter().enumerate() {
-                        pointer_type_info_vec.push(*info.1);
-                    }
-                    let b: Box<[POINTER_TYPE_INFO]> = pointer_type_info_vec.into_boxed_slice();
-                    let m: *mut POINTER_TYPE_INFO = Box::into_raw(b) as _;
-
-                    InjectSyntheticPointerInput(self.touch_device_handle, m, len as u32);
-
-                    match event.event_type {
-                        PointerEventType::DOWN
-                        | PointerEventType::MOVE
-                        | PointerEventType::OVER
-                        | PointerEventType::ENTER => {}
-
-                        PointerEventType::UP
-                        | PointerEventType::CANCEL
-                        | PointerEventType::LEAVE
-                        | PointerEventType::OUT => {
-                            self.multitouch_map.remove(&event.pointer_id);
-                        }
-                    }
-                }
-            }
+            PointerType::Touch => self.send_touch(event, x, y),
             PointerType::Mouse => {
                 let mut dw_flags = 0;
 
@@ -288,6 +389,13 @@ impl InputDevice for WindowsInput {
         // O "soltou" sempre passa, para nenhuma tecla ficar presa.
         if self.bloqueado && !matches!(event.event_type, KeyboardEventType::UP) {
             return;
+        }
+        if let Some(vk) = vk_da_tecla(event) {
+            let mut presas = TECLAS_PRESAS.lock().unwrap();
+            presas.retain(|t| *t != vk);
+            if let KeyboardEventType::DOWN = event.event_type {
+                presas.push(vk);
+            }
         }
         // O autopilot manda letras como texto Unicode, e aí atalhos como Ctrl+Z não são
         // reconhecidos. Aqui a letra vai como tecla de verdade, no layout do teclado do PC.

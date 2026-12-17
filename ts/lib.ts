@@ -1199,15 +1199,6 @@ function montar_barra(webSocket: WebSocket) {
         localStorage.setItem("programa", programa);
         botao_programa.textContent = programa;
     };
-    document.querySelectorAll<HTMLElement>("#barra [data-tecla]").forEach((botao) => {
-        botao.onclick = () => {
-            let teclas = atalhos(programa)[botao.dataset.tecla];
-            for (let t of teclas)
-                enviar("down", t);
-            for (let t of [...teclas].reverse())
-                enviar("up", t);
-        };
-    });
     // Mão: liga e desliga, segurando a barra de espaço no PC.
     let mao = document.getElementById("mao");
     let segurando = false;
@@ -1219,6 +1210,17 @@ function montar_barra(webSocket: WebSocket) {
         mao.setAttribute("aria-pressed", String(liga));
         enviar(liga ? "down" : "up", ["Space", " "]);
     };
+    document.querySelectorAll<HTMLElement>("#barra [data-tecla]").forEach((botao) => {
+        botao.onclick = () => {
+            // Escolher outra coisa desliga a Mão; senão ela fica por cima da ferramenta.
+            espaco(false);
+            let teclas = atalhos(programa)[botao.dataset.tecla];
+            for (let t of teclas)
+                enviar("down", t);
+            for (let t of [...teclas].reverse())
+                enviar("up", t);
+        };
+    });
     mao.onclick = () => espaco(!segurando);
     document.addEventListener("visibilitychange", () => { if (document.hidden) espaco(false); });
     window.addEventListener("pagehide", () => espaco(false));
