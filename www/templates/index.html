@@ -1,12 +1,17 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Mesa Arcano">
     <meta name="mobile-web-app-capable" content="yes">
-    <title>Weylus</title>
+    <meta name="theme-color" content="#0f3d45">
+    <link rel="apple-touch-icon" href="icone.png">
+    <link rel="icon" type="image/png" href="icone.png">
+    <title>Mesa Arcano</title>
     <link rel="stylesheet" href="style.css">
     <script src="lib.js"></script>
     <script>
@@ -20,69 +25,88 @@
         <canvas id="canvas" class="vanish"></canvas>
         <div id="debug_overlay" class="hide"></div>
     </main>
-    <div id="settings">
-        <div id="handle">⠿</div>
+
+    <nav id="barra" aria-label="Atalhos">
+        <div class="grupo">
+            <button data-tecla="desfazer">Desfazer</button>
+            <button data-tecla="refazer">Refazer</button>
+        </div>
+        <div class="grupo">
+            <button data-tecla="pincel">Pincel</button>
+            <button data-tecla="borracha">Borracha</button>
+            <button data-tecla="menor" aria-label="Pincel menor">Ponta −</button>
+            <button data-tecla="maior" aria-label="Pincel maior">Ponta +</button>
+        </div>
+        <div class="grupo">
+            <button id="mao">Mão</button>
+            <button data-tecla="afastar" aria-label="Afastar">Zoom −</button>
+            <button data-tecla="aproximar" aria-label="Aproximar">Zoom +</button>
+        </div>
+        <div class="grupo fim">
+            <button id="programa" aria-label="Trocar programa">Ps</button>
+            <button id="abrir_ajustes">Ajustes</button>
+        </div>
+    </nav>
+
+    <div id="dica" class="hide">
+        <p><strong>Deixe a Mesa como um app.</strong> No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início.</p>
+        <button id="fechar_dica">Entendi</button>
+    </div>
+
+    <div id="sem_conexao" class="hide" role="status">
+        <div>
+            <h1>Procurando o computador</h1>
+            <p>Confira se a Mesa Arcano está ligada no PC e se os dois estão no mesmo Wi-Fi. Volto sozinha quando ele responder.</p>
+        </div>
+    </div>
+
+    <div id="settings" class="hide">
         <div id="settings_scroll">
-            <h2>Settings</h2>
+            <div class="topo">
+                <h2>Ajustes</h2>
+                <button id="handle">Fechar</button>
+            </div>
             <section>
-                <label for="window">Capture:</label>
+                <label for="window">Monitor</label>
                 <select id="window"></select>
-                <button id="refresh">Refresh List</button>
+                <button id="refresh">Atualizar lista</button>
             </section>
-            <h3>Video</h3>
+            <h3>Desenho</h3>
             <section>
-                <label><input type="checkbox" id="enable_video" checked /> <span>Enable Video</span></label>
-                <label><input type="checkbox" id="energysaving" /> <span>Energy Saving (no video, black
-                        screen)</span></label>
-                <label><input type="checkbox" id="stretch" checked /> <span>Stretch Video</span></label>
-                <button id="fullscreen">Toggle Fullscreen</button>
-                <label {{#if (not capture_cursor_enabled)}}class="hide" {{/if}}>
-                    <input type="checkbox" id="capture_cursor" />
-                    <span>Capture Cursor</span>
-                </label>
-                <label><input type="checkbox" id="aggressive_seeking" checked /> <span>Lower Latency<br>(possibly
-                        choppy)</span></label>
-                <label>Max Video Resolution: <br><input type="range" id="scale_video" min="0.1" max="2" step="0.01"
-                        value="1.8" /><output></output></label>
-                <label>Frame Rate: <br><input type="range" id="frame_rate" value="0" /><output>30</output> fps</label>
+                <label><input type="checkbox" id="enable_stylus" checked /> <span>Usar a caneta</span></label>
+                <label><input type="checkbox" id="enable_touch" /> <span>Usar o dedo (desligado, a palma não risca)</span></label>
+                <label><input type="checkbox" id="enable_mouse" checked /> <span>Usar mouse do iPad</span></label>
+                <label>Pressão mínima<input type="range" id="min_pressure" min="0" max="1" step="0.01" value="0" /></label>
             </section>
-            <h3>Input</h3>
+            <h3>Imagem</h3>
             <section>
-                <label><input type="checkbox" id="enable_mouse" checked /> <span>Enable Mouse</span></label>
-                <label><input type="checkbox" id="enable_stylus" checked /> <span>Enable Stylus</span></label>
-                <label><input type="checkbox" id="enable_touch" checked /> <span>Enable Touch</span></label>
-                <label {{#if (not uinput_enabled)}}class="hide" {{/if}}>
-                    <input type="checkbox" id="uinput_support" checked />
-                    <span>Enable uinput</span>
-                </label>
-                <label>Min pressure to generate: <br><input type="range" id="min_pressure" min="0" max="1" step="0.01"
-                        value="0" /></label>
-                <button id="custom_input_areas" {{#if (not enable_custom_input_areas)}}class="hide" {{/if}}>Custom Input
-                    Area</button>
-                <label {{#if (not enable_custom_input_areas)}}class="hide" {{/if}}><input type="checkbox"
-                        id="enable_custom_input_areas" /> <span>Enable Custom Input
-                        Area</span></label>
+                <label>Nitidez<input type="range" id="scale_video" min="0.1" max="2" step="0.01" value="1" /><output></output></label>
+                <label>Quadros por segundo<input type="range" id="frame_rate" value="0" /><output>30</output></label>
+                <label><input type="checkbox" id="aggressive_seeking" checked /> <span>Menos atraso (pode engasgar)</span></label>
+                <label><input type="checkbox" id="stretch" /> <span>Esticar até a borda (deforma o desenho)</span></label>
+                <label>Recebendo <output id="fps">0</output> quadros por segundo</label>
+                <button id="fullscreen">Tela cheia</button>
             </section>
-            <section {{#if (not uinput_enabled)}}class="hide" {{/if}}>
-                <label><span>Client Name:</span><br><input type="text" id="client_name" /><br><span>Optional, useful to
-                        distinguish multiple devices.</span></label>
-            </section>
-            <section id="displayoptions">
-                <label id="leftylabel"><input type="checkbox" id="lefty" />Swap</label>
-                <label id="vanish">Hide until Reload</label>
-            </section>
-            <section id="stats_section">
-                <label><span>FPS (receiving): </span><output id="fps">0</output></label>
-            </section>
-            <section id="debug_section">
-                <label><input type="checkbox" id="enable_debug_overlay" /> <span>Debug
-                        Overlay</span></label>
+            <div class="hide">
+                <input type="checkbox" id="enable_video" checked />
+                <input type="checkbox" id="energysaving" />
+                <input type="checkbox" id="capture_cursor" />
+                <input type="checkbox" id="uinput_support" checked />
+                <input type="checkbox" id="enable_custom_input_areas" />
+                <input type="checkbox" id="lefty" />
+                <input type="text" id="client_name" />
+                <button id="custom_input_areas" class="hide"></button>
+                <span id="vanish"></span>
+            </div>
+            <section>
+                <label><input type="checkbox" id="enable_debug_overlay" /> <span>Mostrar dados da caneta</span></label>
             </section>
             <section id="log_section" class="hide">
-                <label>Log
-                    <pre class="log" id="log" />
+                <label>Avisos
+                    <pre class="log" id="log"></pre>
                 </label>
             </section>
+            <p class="credito">Feito a partir do Weylus, de H-M-H, software livre (AGPL).</p>
         </div>
     </div>
 </body>

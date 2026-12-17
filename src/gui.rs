@@ -1,380 +1,242 @@
 use std::cmp::min;
 use std::io::Cursor;
 use std::iter::Iterator;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;
 
 use fltk::app;
-use fltk::enums::{FrameType, LabelType};
+use fltk::enums::{Align, Color, FrameType, LabelType};
 use fltk::image::PngImage;
 use fltk::menu::Choice;
 use std::sync::{mpsc, Arc, Mutex};
-use tracing::{error, info, warn};
+use tracing::{error, warn};
 
 use fltk::{
-    app::{awake_callback, App},
+    app::App,
     button::{Button, CheckButton},
     frame::Frame,
-    input::{Input, IntInput},
+    input::Input,
     output::Output,
     prelude::*,
     text::{TextBuffer, TextDisplay},
     window::Window,
 };
 
-#[cfg(not(target_os = "windows"))]
-use pnet_datalink as datalink;
 
-use crate::config::{write_config, Config, ThemeType};
+use crate::config::{write_config, Config};
 use crate::protocol::{CustomInputAreas, Rect};
 use crate::web::Web2UiMessage::UInputInaccessible;
 
-pub fn run(config: &Config, log_receiver: mpsc::Receiver<String>) {
-    let width = 200;
-    let height = 30;
-    let padding = 10;
+const PETROLEO: Color = Color::from_hex(0x0f3d45);
+const CREME: Color = Color::from_hex(0xf4ead6);
+const VERMELHO: Color = Color::from_hex(0xc9362b);
 
+/// Endereço deste PC na rede local. Nenhum dado é enviado: o "connect" de um socket UDP só
+/// faz o sistema escolher a placa de rede de saída.
+fn ip_local() -> Option<IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    s.local_addr().ok().map(|a| a.ip())
+}
+
+fn nome_do_pc() -> Option<String> {
+    let n = std::env::var("COMPUTERNAME").ok()?.to_lowercase();
+    let ok = !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    ok.then(|| format!("{n}.local"))
+}
+
+fn qr_png(texto: &str, lado: u32) -> Option<PngImage> {
+    use image::Luma;
+    let img = qrcode::QrCode::new(texto).ok()?.render::<Luma<u8>>().build();
+    let img = image::DynamicImage::ImageLuma8(img).resize_exact(
+        lado,
+        lado,
+        image::imageops::FilterType::Nearest,
+    );
+    let mut buf = vec![];
+    img.write_to(&mut Cursor::new(&mut buf), image::ImageFormat::Png)
+        .ok()?;
+    PngImage::from_data(&buf).ok()
+}
+
+pub fn run(config: &Config, log_receiver: mpsc::Receiver<String>) {
     let app = App::default().with_scheme(fltk::app::AppScheme::Gtk);
-    config.gui_theme.map(|th| th.apply());
+    app::background(0xf4, 0xea, 0xd6);
+    app::foreground(0x0f, 0x3d, 0x45);
+    app::set_font_size(15);
+
+    let mut config = config.clone();
+    // Sem código, qualquer aparelho da rede poderia mexer no PC. Cria um na primeira vez.
+    if config.access_code.as_deref().unwrap_or("").is_empty() {
+        config.access_code = Some(format!("{:06}", rand::random::<u32>() % 1_000_000));
+    }
+
     let mut wind = Window::default()
-        .with_size(660, 600)
+        .with_size(640, 560)
         .center_screen()
-        .with_label(&format!("Weylus - {}", env!("CARGO_PKG_VERSION")));
-    wind.set_xclass("weylus");
+        .with_label("Mesa Arcano");
+    wind.set_xclass("mesa-arcano");
+    wind.set_color(CREME);
+    if let Ok(icone) = PngImage::from_data(crate::web::ICONE_PNG) {
+        wind.set_icon(Some(icone));
+    }
     wind.set_callback(move |_win| app.quit());
 
-    let mut input_access_code = Input::default()
-        .with_pos(130, 30)
-        .with_size(width, height)
-        .with_label("Access code");
-    input_access_code.set_tooltip(
-        "Restrict who can control your computer with an access code. Note that this does NOT do \
-        any kind of encryption and it is advised to only run Weylus inside trusted networks! Do \
-        NOT reuse any of your passwords! If left blank, no code is required to access Weylus \
-        remotely.",
+    let mut topo = Frame::new(0, 0, 640, 84, "");
+    topo.set_frame(FrameType::FlatBox);
+    topo.set_color(PETROLEO);
+    let mut titulo = Frame::new(24, 12, 400, 34, "Mesa Arcano");
+    titulo.set_label_color(CREME);
+    titulo.set_label_size(24);
+    titulo.set_align(Align::Left | Align::Inside);
+    let mut estado = Frame::new(24, 46, 420, 24, "Desligada");
+    estado.set_label_color(CREME);
+    estado.set_align(Align::Left | Align::Inside);
+
+    let mut but_toggle = Button::new(470, 22, 146, 42, "Ligar");
+    but_toggle.set_color(VERMELHO);
+    but_toggle.set_label_color(CREME);
+    but_toggle.set_frame(FrameType::FlatBox);
+    but_toggle.clear_visible_focus();
+
+    let mut qr_frame = Frame::new(24, 104, 240, 240, "");
+    qr_frame.set_frame(FrameType::FlatBox);
+    qr_frame.set_color(Color::White);
+
+    let mut passos = Frame::new(288, 104, 328, 92, "");
+    passos.set_align(Align::Left | Align::Top | Align::Inside | Align::Wrap);
+    passos.set_label(
+        "Na primeira vez, aponte a câmera do iPad para o código. Depois, adicione a página à \
+         Tela de Início e use o ícone.",
     );
-    if let Some(code) = config.access_code.as_ref() {
-        input_access_code.set_value(code);
-    }
+    let mut saida = Output::new(288, 226, 328, 32, "Endereço");
+    saida.set_align(Align::TopLeft);
+    let mut but_troca = Button::new(288, 266, 328, 34, "Não abriu? Usar o número do PC");
+    but_troca.set_color(CREME);
+    but_troca.clear_visible_focus();
+    let mut input_codigo = Input::new(408, 312, 208, 32, "Código");
+    input_codigo.set_value(config.access_code.as_deref().unwrap_or(""));
+    input_codigo.set_tooltip("Só quem tem o código consegue abrir a Mesa.");
 
-    let mut input_bind_addr = Input::default()
-        .with_size(width, height)
-        .below_of(&input_access_code, padding)
-        .with_label("Bind Address");
-    input_bind_addr.set_value(&config.bind_address.to_string());
-
-    let mut input_port = IntInput::default()
-        .with_size(width, height)
-        .below_of(&input_bind_addr, padding)
-        .with_label("Port");
-    input_port.set_value(&config.web_port.to_string());
-
-    let mut check_auto_start = CheckButton::default()
-        .with_size(70, height)
-        .below_of(&input_port, padding + 5)
-        .with_label("Auto Start");
-    check_auto_start.set_tooltip("Start Weylus server immediately on program start.");
-    check_auto_start.set_checked(config.auto_start);
-
-    #[cfg(target_os = "linux")]
-    let mut check_wayland = CheckButton::default()
-        .with_size(70, height)
-        .right_of(&check_auto_start, 3 * padding)
-        .with_label("Wayland/\nPipeWire\nSupport");
-    #[cfg(target_os = "linux")]
-    {
-        check_wayland.set_tooltip(
-            "EXPERIMENTAL! This may crash your desktop! Enables screen \
-        capturing for Wayland using PipeWire and GStreamer.",
-        );
-        check_wayland.set_checked(config.wayland_support);
-    }
-
-    let mut label_hw_accel = Frame::default()
-        .with_size(width, height)
-        .below_of(&check_auto_start, padding)
-        .with_label("Try Hardware acceleration");
-    label_hw_accel.set_tooltip(
-        "On many systems video encoding can be done with hardware \
-        acceleration. By default this is disabled as the quality and stability of video encoding \
-        varies greatly among hardware and drivers. Currently this is only supported on Linux.",
-    );
-
-    let mut check_native_hw_accel = CheckButton::default()
-        .with_size(70, height)
-        .below_of(&label_hw_accel, 0);
-
-    #[cfg(target_os = "linux")]
-    {
-        check_native_hw_accel.set_label("VAAPI");
-        check_native_hw_accel
-            .set_tooltip("Try to use hardware acceleration through the Video Acceleration API.");
-        check_native_hw_accel.set_checked(config.try_vaapi);
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        check_native_hw_accel.set_label("VideoToolbox");
-        check_native_hw_accel
-            .set_tooltip("Try to use hardware acceleration through the VideoToolbox API.");
-        check_native_hw_accel.set_checked(config.try_videotoolbox);
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        check_native_hw_accel.set_label("Media-\nFoundation");
-        check_native_hw_accel
-            .set_tooltip("Try to use hardware acceleration through the MediaFoundation API.");
-        check_native_hw_accel.set_checked(config.try_mediafoundation);
-    }
-
-    let mut check_nvenc = CheckButton::default()
-        .with_size(70, height)
-        .right_of(&check_native_hw_accel, 2 * padding)
-        .with_label("NVENC");
-    check_nvenc.set_tooltip("Try to use Nvidia's NVENC to encode the video via GPU.");
-
+    let mut check_auto = CheckButton::new(24, 362, 280, 28, "Ligar ao abrir o programa");
+    check_auto.set_checked(config.auto_start);
+    let mut check_nvenc = CheckButton::new(312, 362, 304, 28, "Usar a placa de vídeo (NVENC)");
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     check_nvenc.set_checked(config.try_nvenc);
-
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        check_nvenc.deactivate();
-        check_nvenc.hide();
+    check_nvenc.set_tooltip("Teste se a imagem estiver atrasada ou o PC pesado. Vale ao religar.");
+    for c in [&mut check_auto, &mut check_nvenc] {
+        c.clear_visible_focus();
     }
 
-    let mut but_toggle = Button::default()
-        .with_size(width, height)
-        .below_of(&check_native_hw_accel, 2 * padding)
-        .with_label("Start");
+    let mut output = TextDisplay::new(24, 424, 592, 112, "Avisos");
+    output.set_align(Align::TopLeft);
+    output.set_text_size(12);
+    output.set_buffer(TextBuffer::default());
+    let output_buf = Arc::new(Mutex::new(output.buffer().unwrap()));
 
-    let mut output_server_addr = Output::default()
-        .with_size(500, height)
-        .below_of(&but_toggle, 3 * padding)
-        .with_label("Connect your\ntablet to:");
-    output_server_addr.hide();
-
-    let output_buf = TextBuffer::default();
-    let mut output = TextDisplay::default().with_size(600, 6 * height).with_pos(
-        30,
-        output_server_addr.y() + output_server_addr.height() + padding,
-    );
-    output.set_buffer(output_buf);
-    let output_buf = output.buffer().unwrap();
-
-    let mut choice_theme = Choice::default()
-        .with_size(width, height)
-        .right_of(&input_access_code, padding);
-
-    for theme in ThemeType::themes() {
-        choice_theme.add_choice(&theme.name());
-    }
-    choice_theme.set_value(config.gui_theme.unwrap_or(ThemeType::default()).to_index());
-
-    let mut qr_frame = Frame::default()
-        .with_size(235, 235)
-        .right_of(&input_bind_addr, padding);
-
-    qr_frame.hide();
-
-    wind.make_resizable(true);
     wind.end();
     wind.show();
 
-    let output_buf = Arc::new(Mutex::new(output_buf));
-
     std::thread::spawn(move || {
         while let Ok(log_message) = log_receiver.recv() {
-            let mut output_buf = output_buf.lock().unwrap();
-            output_buf.append(&log_message);
+            output_buf.lock().unwrap().append(&log_message);
+            app::awake();
         }
     });
 
-    let mut weylus = crate::weylus::Weylus::new();
-    let mut is_server_running = false;
-    let auto_start = config.auto_start;
-    let config = Arc::new(Mutex::new(config.clone()));
-
-    {
-        let config = config.clone();
-        choice_theme.set_callback(move |c| {
-            let v = c.value();
-            if v >= 0 {
-                ThemeType::from_index(v).apply();
-                config.lock().unwrap().gui_theme = Some(ThemeType::from_index(v));
-                write_config(&config.lock().unwrap());
+    let porta = config.web_port;
+    let usar_ip = std::rc::Rc::new(std::cell::Cell::new(nome_do_pc().is_none()));
+    let mostrar = {
+        let (mut saida, mut qr_frame, mut but_troca) =
+            (saida.clone(), qr_frame.clone(), but_troca.clone());
+        let (input_codigo, usar_ip) = (input_codigo.clone(), usar_ip.clone());
+        move |ligada: bool| {
+            qr_frame.set_image(None::<PngImage>);
+            saida.set_value("");
+            but_troca.deactivate();
+            if ligada {
+                let ip = ip_local().map(|i| i.to_string());
+                let host = if usar_ip.get() {
+                    ip.or_else(nome_do_pc)
+                } else {
+                    nome_do_pc().or(ip)
+                };
+                if let Some(host) = host {
+                    let base = format!("http://{host}:{porta}");
+                    saida.set_value(&base);
+                    let codigo = percent_encoding::utf8_percent_encode(
+                        &input_codigo.value(),
+                        percent_encoding::NON_ALPHANUMERIC,
+                    )
+                    .to_string();
+                    qr_frame.set_image(qr_png(&format!("{base}/?access_code={codigo}"), 224));
+                }
+                but_troca.set_label(if usar_ip.get() {
+                    "Usar o nome do PC"
+                } else {
+                    "Não abriu? Usar o número do PC"
+                });
+                if nome_do_pc().is_some() {
+                    but_troca.activate();
+                }
             }
+            qr_frame.redraw();
+            if let Some(mut pai) = qr_frame.window() {
+                pai.redraw();
+            }
+        }
+    };
+    {
+        let mut mostrar = mostrar.clone();
+        mostrar(false);
+        but_troca.set_callback(move |_| {
+            usar_ip.set(!usar_ip.get());
+            mostrar(true);
         });
     }
 
+    let mut weylus = crate::weylus::Weylus::new();
+    let mut ligada = false;
+    let auto_start = config.auto_start;
+    let mut mostrar = mostrar;
+
     let mut toggle_server = move |but: &mut Button| {
-        if let Err(err) = || -> Result<(), Box<dyn std::error::Error>> {
-            let mut config = config.lock().unwrap();
-            if !is_server_running {
-                {
-                    let access_code_string = input_access_code.value();
-                    let access_code = match access_code_string.as_str() {
-                        "" => None,
-                        code => Some(code),
-                    };
-                    let bind_addr: IpAddr = input_bind_addr.value().parse()?;
-                    let web_port: u16 = input_port.value().parse()?;
-
-                    config.access_code = access_code.map(|s| s.to_string());
-                    config.web_port = web_port;
-                    config.bind_address = bind_addr;
-                    config.auto_start = check_auto_start.is_checked();
-                    config.gui_theme = Some(ThemeType::from_index(choice_theme.value()));
-                    #[cfg(target_os = "linux")]
-                    {
-                        config.try_vaapi = check_native_hw_accel.is_checked();
-                        config.wayland_support = check_wayland.is_checked();
-                    }
-                    #[cfg(any(target_os = "linux", target_os = "windows"))]
-                    {
-                        config.try_nvenc = check_nvenc.is_checked();
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        config.try_videotoolbox = check_native_hw_accel.is_checked();
-                    }
-                    #[cfg(target_os = "windows")]
-                    {
-                        config.try_mediafoundation = check_native_hw_accel.is_checked();
-                    }
-                }
-                if !weylus.start(&config, |message| match message {
-                    UInputInaccessible => awake_callback(move || {
-                        let w = 500;
-                        let h = 300;
-                        let mut pop_up = Window::default()
-                            .with_size(w, h)
-                            .center_screen()
-                            .with_label("Weylus - UInput inaccessible!");
-                        pop_up.set_xclass("weylus");
-
-                        let buf = TextBuffer::default();
-                        let mut pop_up_text = TextDisplay::default().with_size(w, h);
-                        pop_up_text.set_buffer(buf);
-                        pop_up_text.wrap_mode(fltk::text::WrapMode::AtBounds, 5);
-                        let mut buf = pop_up_text.buffer().unwrap();
-                        buf.set_text(std::include_str!("strings/uinput_error.txt"));
-
-                        pop_up.end();
-                        pop_up.make_modal(true);
-                        pop_up.show();
-                    }),
-                }) {
-                    return Ok(());
-                }
-                is_server_running = true;
-
-                write_config(&config);
-
-                let mut web_sock = SocketAddr::new(config.bind_address, config.web_port);
-
-                #[cfg(not(target_os = "windows"))]
-                {
-                    if web_sock.ip().is_unspecified() {
-                        // try to guess an ip
-                        let mut ips = Vec::<IpAddr>::new();
-                        for iface in datalink::interfaces()
-                            .iter()
-                            .filter(|iface| iface.is_up() && !iface.is_loopback())
-                        {
-                            for ipnetw in &iface.ips {
-                                if (ipnetw.is_ipv4() && web_sock.ip().is_ipv4())
-                                    || (ipnetw.is_ipv6() && web_sock.ip().is_ipv6())
-                                {
-                                    // filtering ipv6 unicast requires nightly or more fiddling,
-                                    // lets wait for nightlies to stabilize...
-                                    ips.push(ipnetw.ip())
-                                }
-                            }
-                        }
-                        if !ips.is_empty() {
-                            web_sock.set_ip(ips[0]);
-                        }
-                        if ips.len() > 1 {
-                            info!("Found more than one IP address for browsers to connect to,");
-                            info!("other urls are:");
-                            for ip in &ips[1..] {
-                                info!("http://{}", SocketAddr::new(*ip, config.web_port));
-                            }
-                        }
-                    }
-                }
-
-                #[cfg(not(target_os = "windows"))]
-                {
-                    use image::Luma;
-                    use qrcode::QrCode;
-                    let addr_string = format!("http://{}", web_sock);
-                    output_server_addr.set_value(&addr_string);
-                    let mut url_string = addr_string;
-                    if let Some(access_code) = &config.access_code {
-                        url_string.push_str("?access_code=");
-                        url_string.push_str(
-                            &percent_encoding::utf8_percent_encode(
-                                access_code,
-                                percent_encoding::NON_ALPHANUMERIC,
-                            )
-                            .to_string(),
-                        );
-                    }
-
-                    let cb = move |qr_frame: &mut Frame, _, _, w, h| {
-                        let code = QrCode::new(&url_string).unwrap();
-                        let img_buf = code.render::<Luma<u8>>().build();
-                        let image = image::DynamicImage::ImageLuma8(img_buf);
-                        let dims = min(w, h) as u32;
-                        let image =
-                            image.resize_exact(dims, dims, image::imageops::FilterType::Nearest);
-                        let mut buf = vec![];
-                        let mut cursor = Cursor::new(&mut buf);
-                        image
-                            .write_to(&mut cursor, image::ImageFormat::Png)
-                            .unwrap();
-                        let png = PngImage::from_data(&buf).unwrap();
-                        qr_frame.set_image(Some(png));
-                    };
-
-                    let x = qr_frame.x();
-                    let y = qr_frame.y();
-                    let w = qr_frame.width();
-                    let h = qr_frame.height();
-                    cb(&mut qr_frame, x, y, w, h);
-                    qr_frame.resize_callback(cb);
-                    qr_frame.show();
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    if web_sock.ip().is_unspecified() {
-                        output_server_addr.set_value("http://<your ip address>");
-                    } else {
-                        output_server_addr.set_value(&format!("http://{}", web_sock.to_string()));
-                    }
-                }
-                output_server_addr.show();
-                but.set_label("Stop");
-            } else {
-                weylus.stop();
-                but.set_label("Start");
-                output_server_addr.hide();
-                qr_frame.resize_callback(|_, _, _, _, _| {});
-                qr_frame.hide();
-                is_server_running = false;
+        if ligada {
+            weylus.stop();
+            ligada = false;
+            but.set_label("Ligar");
+            estado.set_label("Desligada");
+        } else {
+            let codigo = input_codigo.value();
+            if codigo.trim().is_empty() {
+                error!("Escreva um código antes de ligar. Sem ele, qualquer aparelho da rede poderia mexer no PC.");
+                return;
             }
-            Ok(())
-        }() {
-            error!("{}", err);
-        };
+            config.access_code = Some(codigo);
+            config.auto_start = check_auto.is_checked();
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            {
+                config.try_nvenc = check_nvenc.is_checked();
+            }
+            if !weylus.start(&config, |message| match message {
+                UInputInaccessible => {
+                    warn!(std::include_str!("strings/uinput_error.txt"))
+                }
+            }) {
+                estado.set_label("Não consegui ligar. Veja os avisos abaixo.");
+                return;
+            }
+            ligada = true;
+            write_config(&config);
+            but.set_label("Desligar");
+            estado.set_label("Ligada e esperando o iPad");
+        }
+        mostrar(ligada);
     };
 
     if auto_start {
         toggle_server(&mut but_toggle);
     }
-
     but_toggle.set_callback(toggle_server);
 
     app.run().expect("Failed to run Gui!");

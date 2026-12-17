@@ -141,7 +141,7 @@ class Settings {
             let [w, h] = calc_max_video_resolution(this.scale_video_input.valueAsNumber)
             this.scale_video_output.value = w + "x" + h
         }
-        this.visible = true;
+        this.visible = false;
 
         // Settings UI
         this.settings = document.getElementById("settings");
@@ -159,6 +159,7 @@ class Settings {
 
         // client only
         handle.onclick = () => { this.toggle() };
+        document.getElementById("abrir_ajustes").onclick = () => { this.toggle() };
         this.checks.get("lefty").onchange = (e) => {
             if ((e.target as HTMLInputElement).checked)
                 this.settings.classList.add("lefty");
@@ -235,7 +236,12 @@ class Settings {
         document.getElementById("custom_input_areas").onclick = () => {
             this.webSocket.send('"ChooseCustomInputAreas"');
         };
-        this.capturable_select.onchange = () => this.send_server_config();
+        this.capturable_select.onchange = () => {
+            let escolhido = this.capturable_select.selectedOptions[0];
+            if (escolhido)
+                localStorage.setItem("monitor", escolhido.textContent);
+            this.send_server_config();
+        };
     }
 
     send_server_config() {
@@ -359,6 +365,11 @@ class Settings {
         let current_selection = undefined;
         if (this.capturable_select.selectedOptions[0])
             current_selection = this.capturable_select.selectedOptions[0].textContent;
+        // Primeira lista depois de abrir: volta para o monitor usado da última vez.
+        let salvo = localStorage.getItem("monitor");
+        let restaurar = current_selection === undefined && window_names.indexOf(salvo) > 0;
+        if (restaurar)
+            current_selection = salvo;
         let new_index: number;
         this.capturable_select.innerText = "";
         window_names.forEach((name, i) => {
@@ -374,6 +385,8 @@ class Settings {
         else if (current_selection)
             // Can't find the window, so don't select anything
             this.capturable_select.value = "";
+        if (restaurar)
+            this.send_server_config();
     }
 
     toggle_energysaving(energysaving: boolean) {
@@ -965,7 +978,7 @@ function handle_messages(
                 if ("CapturableList" in msg)
                     onCapturableList(msg["CapturableList"]);
                 else if ("Error" in msg)
-                    alert(msg["Error"]);
+                    log(LogLevel.ERROR, msg["Error"]);
                 else if ("ConfigError" in msg) {
                     onConfigError(msg["ConfigError"]);
                 } else if ("CustomInputAreas" in msg) {
@@ -1065,15 +1078,25 @@ function init() {
         toggle_fullscreen_btn.parentElement.removeChild(toggle_fullscreen_btn);
     }
 
-    let handle_disconnect = (msg: string) => {
-        document.body.onclick = video.onclick = (e) => {
-            e.stopPropagation();
-            if (window.confirm(msg + " Reload page?"))
-                location.reload();
-        }
+    // Ao perder a conexão, mostra o aviso e recarrega sozinho quando o PC voltar.
+    let procurando = false;
+    let procurar_pc = () => {
+        if (procurando)
+            return;
+        procurando = true;
+        document.getElementById("sem_conexao").classList.remove("hide");
+        setInterval(async () => {
+            if (document.hidden)
+                return;
+            try {
+                let resposta = await fetch("style.css", { cache: "no-store" });
+                if (resposta.ok)
+                    location.reload();
+            } catch { }
+        }, 2000);
     }
-    webSocket.onerror = () => handle_disconnect("Lost connection.");
-    webSocket.onclose = () => handle_disconnect("Connection closed.");
+    webSocket.onerror = procurar_pc;
+    webSocket.onclose = procurar_pc;
     window.onresize = () => {
         stretch_video();
         canvas.width = window.innerWidth * window.devicePixelRatio;
@@ -1093,11 +1116,12 @@ function init() {
             is_connected = true;
         }
     },
-        (err) => alert(err),
+        (_err) => alert("Não consegui mostrar este monitor. Abra Ajustes e escolha outro."),
         (window_names) => settings.onCapturableList(window_names)
     );
     window.onunload = () => { webSocket.close(); }
     webSocket.onopen = function(event) {
+        montar_barra(webSocket);
         webSocket.send('"GetCapturableList"');
         if (!settings.video_enabled())
             webSocket.send('"PauseVideo"');
@@ -1119,10 +1143,89 @@ function init() {
 // workaround
 function stretch_video() {
     let video = document.getElementById("video") as HTMLVideoElement;
-    if (settings.stretched_video()) {
-        video.style.transform = "scaleX(" + document.body.clientWidth / video.clientWidth + ") scaleY(" + document.body.clientHeight / video.clientHeight + ")";
-    } else {
-        let scale = Math.min(document.body.clientWidth / video.clientWidth, document.body.clientHeight / video.clientHeight);
-        video.style.transform = "scale(" + scale + ")";
-    }
+    let main = document.getElementById("main");
+    let estilo = getComputedStyle(main);
+    let largura = main.clientWidth;
+    let altura = main.clientHeight - parseFloat(estilo.paddingTop);
+    if (!video.clientWidth || !video.clientHeight)
+        return;
+    let x = largura / video.clientWidth;
+    let y = altura / video.clientHeight;
+    if (settings.stretched_video())
+        video.style.transform = "scaleX(" + x + ") scaleY(" + y + ")";
+    else
+        video.style.transform = "scale(" + Math.min(x, y) + ")";
+}
+
+// ---- Mesa Arcano: barra de atalhos ----
+
+type Tecla = [string, string]; // [code, key]
+const CTRL: Tecla = ["ControlLeft", "Control"];
+const SHIFT: Tecla = ["ShiftLeft", "Shift"];
+
+function atalhos(programa: string): { [nome: string]: Tecla[] } {
+    return {
+        "desfazer": [CTRL, ["KeyZ", "z"]],
+        "refazer": [CTRL, SHIFT, ["KeyZ", "z"]],
+        "pincel": [["KeyB", "b"]],
+        // No Illustrator, E sozinho é Transformação livre; a borracha é Shift+E.
+        "borracha": programa == "Ai" ? [SHIFT, ["KeyE", "e"]] : [["KeyE", "e"]],
+        "menor": [["BracketLeft", "["]],
+        "maior": [["BracketRight", "]"]],
+        "afastar": [CTRL, ["Minus", "-"]],
+        "aproximar": [CTRL, ["Equal", "="]],
+    };
+}
+
+function montar_barra(webSocket: WebSocket) {
+    let enviar = (tipo: string, [code, key]: Tecla) => {
+        if (webSocket.readyState != WebSocket.OPEN)
+            return;
+        webSocket.send(JSON.stringify({
+            "KeyboardEvent": {
+                "event_type": tipo, "code": code, "key": key, "location": 0,
+                "alt": false, "ctrl": false, "shift": false, "meta": false
+            }
+        }));
+    };
+    let botao_programa = document.getElementById("programa");
+    let programa = localStorage.getItem("programa") == "Ai" ? "Ai" : "Ps";
+    botao_programa.textContent = programa;
+    botao_programa.onclick = () => {
+        programa = programa == "Ps" ? "Ai" : "Ps";
+        localStorage.setItem("programa", programa);
+        botao_programa.textContent = programa;
+    };
+    document.querySelectorAll<HTMLElement>("#barra [data-tecla]").forEach((botao) => {
+        botao.onclick = () => {
+            let teclas = atalhos(programa)[botao.dataset.tecla];
+            for (let t of teclas)
+                enviar("down", t);
+            for (let t of [...teclas].reverse())
+                enviar("up", t);
+        };
+    });
+    // Mão: liga e desliga, segurando a barra de espaço no PC.
+    let mao = document.getElementById("mao");
+    let segurando = false;
+    let espaco = (liga: boolean) => {
+        if (segurando == liga)
+            return;
+        segurando = liga;
+        mao.classList.toggle("ativo", liga);
+        mao.setAttribute("aria-pressed", String(liga));
+        enviar(liga ? "down" : "up", ["Space", " "]);
+    };
+    mao.onclick = () => espaco(!segurando);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) espaco(false); });
+    window.addEventListener("pagehide", () => espaco(false));
+
+    let dica = document.getElementById("dica");
+    let instalado = (navigator as any).standalone || window.matchMedia("(display-mode: standalone)").matches;
+    if (!instalado && !localStorage.getItem("dica_vista"))
+        dica.classList.remove("hide");
+    document.getElementById("fechar_dica").onclick = () => {
+        localStorage.setItem("dica_vista", "1");
+        dica.classList.add("hide");
+    };
 }

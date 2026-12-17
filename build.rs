@@ -150,6 +150,20 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=CoreMedia");
     }
 
+    if target_os == "windows" && cfg!(not(target_os = "windows")) {
+        // Ícone do programa no Windows
+        let res = Path::new(&env::var("OUT_DIR").unwrap()).join("icone.o");
+        println!("cargo:rerun-if-changed=recursos/icone.rc");
+        let ok = Command::new("x86_64-w64-mingw32-windres")
+            .args(["-I", "recursos", "recursos/icone.rc", "-O", "coff", "-o"])
+            .arg(&res)
+            .status()
+            .map_or(false, |s| s.success());
+        if ok {
+            println!("cargo:rustc-link-arg-bins={}", res.display());
+        }
+    }
+
     if target_os == "windows" {
         println!("cargo:rustc-link-lib=dylib=mfplat");
         println!("cargo:rustc-link-lib=dylib=mfuuid");

@@ -1,209 +1,87 @@
-@media (prefers-color-scheme: dark) {
-    :root {
-        --color: #ddd;
-        --background-color-1: #303030;
-        --background-color-2: #202020;
-    }
+:root {
+    --petroleo: #0f3d45;
+    --petroleo-claro: #1b5660;
+    --creme: #f4ead6;
+    --vermelho: #c9362b;
+    --fundo: #0a2329;
+    --barra: 64px;
+    color-scheme: dark;
 }
-@media (prefers-color-scheme: light) {
-    :root {
-        --color: #111;
-        --background-color-1: #eee;
-        --background-color-2: #fff;
-    }
+* { box-sizing: border-box; }
+html, body {
+    width: 100%; height: 100%; margin: 0; overflow: hidden;
+    background: var(--fundo); color: var(--creme);
+    font: 16px/1.4 -apple-system, "Segoe UI", sans-serif;
+}
+main, #barra {
+    touch-action: none; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none;
 }
 main {
-    touch-action: none;
-    user-select: none;
-    -webkit-touch-callout: none;
-    -webkit-user-select: none;
-    -khtml-user-select: none;
-    -moz-user-select: none;
-    -ms-user-select: none;
+    width: 100%; height: calc(100% - var(--barra) - env(safe-area-inset-bottom));
+    padding-top: env(safe-area-inset-top);
+    display: flex; overflow: hidden;
 }
-body, html, main {
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    display: flex;
-    color: var(--color);
-    background: var(--background-color-2);
+video { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; margin: auto; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+button {
+    font: inherit; color: var(--creme); background: var(--petroleo-claro);
+    border: 0; border-radius: 10px; min-height: 44px; padding: 0 14px;
+    -webkit-tap-highlight-color: transparent; white-space: nowrap;
 }
-video {
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
-    display: block;
-    margin: auto auto;
+button:active, button.ativo { background: var(--creme); color: var(--petroleo); }
+button:focus-visible { outline: 2px solid var(--creme); outline-offset: 2px; }
+#barra {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    height: calc(var(--barra) + env(safe-area-inset-bottom));
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    display: flex; gap: 18px; align-items: center;
+    background: var(--petroleo); overflow-x: auto; scrollbar-width: none;
 }
-canvas {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-}
-input[type='text'] {
-    touch-action: auto !important;
-    user-select: text;
-    -webkit-touch-callout: default;
-    -webkit-user-select: text;
-    -khtml-user-select: text;
-    -moz-user-select: text;
-    -ms-user-select: text;
-}
-input[type='range']::-webkit-slider-runnable-track, input[type="range"]::-moz-range-track {
-      background-color: #00aaff;
-}
-.container {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-}
-#settings, #handle, #debug_overlay {
-    color: var(--color);
-    background: var(--background-color-1);
-}
-#settings_scroll {
-    overflow: auto;
-    width: 100%;
-    height: 100%;
-}
+#barra .grupo { display: flex; gap: 6px; }
+#barra .fim { margin-left: auto; }
+#programa { font-weight: 700; min-width: 52px; border-bottom: 3px solid var(--vermelho); }
 #settings {
-    width: 16em;
-    display: block;
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    transform: none;
-    padding: 1em;
-    font-family: sans-serif;
-    transition: transform 0.5s, opacity 0.5s;
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw);
+    padding: calc(16px + env(safe-area-inset-top)) 20px 20px;
+    background: var(--petroleo); transition: transform .25s;
 }
-#settings.lefty {
-    left: 0;
-    right: auto;
+#settings.hide, #settings.vanish { transform: translateX(100%); visibility: hidden; }
+#settings_scroll { height: 100%; overflow: auto; }
+.topo { display: flex; justify-content: space-between; align-items: center; }
+h1 { font-size: 24px; margin: 0 0 8px; }
+h2 { font-size: 22px; margin: 0; }
+h3 { font-size: 17px; margin: 22px 0 0; }
+#settings label { display: block; margin-top: 12px; }
+#settings input[type=range], select, input[type=text] { display: block; width: 100%; margin: 8px 0; }
+#settings section > button { margin-top: 8px; }
+input { accent-color: var(--vermelho); }
+input[type=checkbox] { width: 20px; height: 20px; vertical-align: -4px; }
+select, input[type=text] {
+    font: inherit; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px;
+    background: var(--creme); color: var(--petroleo);
 }
-#settings.hide, #settings.vanish {
-    transform: translateX(100%);
-    opacity: 40%;
+.credito { font-size: 13px; margin-top: 28px; }
+#settings_scroll > .hide, #settings section.hide, #debug_overlay.hide, #dica.hide, #sem_conexao.hide,
+video.vanish, canvas.vanish { display: none !important; }
+#dica {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(var(--barra) + env(safe-area-inset-bottom) + 14px);
+    width: min(560px, 92vw); padding: 14px 16px; border-radius: 12px;
+    display: flex; gap: 16px; align-items: center; background: var(--creme); color: var(--petroleo);
 }
-#settings.hide.lefty, #settings.vanish.lefty {
-    transform: translateX(-100%);
-    opacity: 40%;
+#dica p { margin: 0; }
+#sem_conexao {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: var(--fundo); text-align: center; padding: 24px;
 }
-#handle {
-    position: absolute;
-    top: 0;
-    left: -1em;
-    width: 1em;
-    border-radius: 0 0 0 0.25em;
-    padding: 0.2em 0 0.1em 0;
-    font-size: 150%;
-    text-align:center;
-}
-.lefty #handle {
-    left: auto;
-    right: -1em;
-    border-radius: 0 0 0.25em 0;
-}
-.vanish #handle, video.vanish, canvas.vanish {
-    display: none !important;
-}
-#settings h2 {
-    font-size: 1.2em;
-    margin: 0;
-    text-align: center;
-}
-#settings h3 {
-    font-size: 1em;
-    margin-top: 0.2;
-    text-align: center;
-}
-#settings section {
-    margin-bottom: 1em;
-}
-#settings section label, section button {
-    display: block;
-    margin-top: 0.5em;
-}
-#settings section.hide, section label.hide, section button.hide, #debug_overlay.hide {
-    display: none !important;
-}
-select {
-    width: 15em;
-}
-#displayoptions {
-    display: flex;
-    flex-direction: row;
-}
-.lefty #displayoptions {
-    flex-direction: row-reverse;
-}
-#displayoptions label {
-    flex-grow: 1;
-}
-label input:disabled + span {
-    color: #888;
-}
-#frame_update_limit {
-    width: auto;
-}
-#lefty {
-    display: none;
-}
-#leftylabel::before {
-    content: "❮ ";
-}
-.lefty #leftylabel {
-    text-align: right;
-}
-.lefty #leftylabel::before {
-    content: "";
-}
-.lefty #leftylabel::after {
-    content: " ❯";
-}
-#vanish {
-    text-align: right;
-}
-.lefty #vanish {
-    text-align: left;
-}
-#log {
-    max-width: 15em;
-    overflow-x: auto;
-    touch-action: pan-x pan-y;
-    user-select: text;
-    -webkit-touch-callout: default;
-    -webkit-user-select: text;
-    -khtml-user-select: text;
-    -moz-user-select: text;
-    -ms-user-select: text;
-}
+#sem_conexao div { max-width: 440px; }
+.container { height: 100%; display: flex; align-items: center; justify-content: center; }
+.container form { width: min(320px, 88vw); }
+.container button { width: 100%; background: var(--vermelho); margin-top: 8px; }
 #debug_overlay {
-    --padding: 3px;
-    position: absolute;
-    top:0;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    margin: auto;
-    width: fit-content;
-    height: fit-content;
-    z-index: 1;
-    pointer-events: none;
-    opacity: 75%;
-    padding: var(--padding);
-    border: 2px solid var(--color);
-    white-space: pre;
-    font-size: small;
-    text-align: center;
+    position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; z-index: 1;
+    pointer-events: none; opacity: .8; padding: 4px; background: var(--petroleo); white-space: pre; font-size: 12px;
 }
-#debug_overlay span.updated {
-    color: darkgreen;
-}
+#debug_overlay span.updated { color: #ffd27a; }
+#log { max-width: 100%; overflow-x: auto; user-select: text; -webkit-user-select: text; }

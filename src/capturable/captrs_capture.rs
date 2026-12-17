@@ -27,7 +27,13 @@ impl CaptrsCapturable {
 
 impl Capturable for CaptrsCapturable {
     fn name(&self) -> String {
-        format!("Desktop {} (captrs)", self.name).into()
+        let _ = &self.name;
+        format!(
+            "Monitor {} ({} × {})",
+            self.id + 1,
+            self.screen.right - self.screen.left,
+            self.screen.bottom - self.screen.top
+        )
     }
     fn before_input(&mut self) -> Result<(), Box<dyn Error>> {
         Ok(())

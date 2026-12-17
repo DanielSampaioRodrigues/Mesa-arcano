@@ -36,6 +36,7 @@ pub const INDEX_HTML: &str = std::include_str!("../www/templates/index.html");
 pub const ACCESS_HTML: &str = std::include_str!("../www/static/access_code.html");
 pub const STYLE_CSS: &str = std::include_str!("../www/static/style.css");
 pub const LIB_JS: &str = std::include_str!("../www/static/lib.js");
+pub const ICONE_PNG: &[u8] = std::include_bytes!("../www/static/icone.png");
 
 #[derive(Serialize)]
 struct IndexTemplateContext {
@@ -213,6 +214,11 @@ async fn serve(
         )
         .await
         .map(|r| r.boxed())),
+        "/icone.png" => Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "image/png")
+            .body(Full::new(Bytes::from_static(ICONE_PNG)).boxed())
+            .unwrap()),
         _ => Ok(response_not_found().map(|r| r.boxed())),
     }
 }

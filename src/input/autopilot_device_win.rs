@@ -7,10 +7,18 @@ use tracing::warn;
 use crate::input::autopilot_device::AutoPilotDevice;
 use crate::input::device::{InputDevice, InputDeviceType};
 use crate::protocol::{
-    Button, KeyboardEvent, PointerEvent, PointerEventType, PointerType, WheelEvent,
+    Button, KeyboardEvent, KeyboardEventType, PointerEvent, PointerEventType, PointerType, WheelEvent,
 };
 
 use crate::capturable::{Capturable, Geometry};
+
+fn send_vk(vk: u8, down: bool) {
+    unsafe {
+        let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u8;
+        let flags = if down { 0 } else { KEYEVENTF_KEYUP };
+        keybd_event(vk, scan, flags, 0);
+    }
+}
 
 pub struct WindowsInput {
     capturable: Box<dyn Capturable>,
@@ -214,6 +222,35 @@ impl InputDevice for WindowsInput {
     }
 
     fn send_keyboard_event(&mut self, event: &KeyboardEvent) {
+        // O autopilot manda letras como texto Unicode, e aí atalhos como Ctrl+Z não são
+        // reconhecidos. Aqui a letra vai como tecla de verdade, no layout do teclado do PC.
+        let mut chars = event.key.encode_utf16();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if event.code != "Space" {
+                let scan = unsafe { VkKeyScanW(c) };
+                // byte alto: modificadores exigidos (1 = Shift); outros ficam com o autopilot
+                if scan != -1 && (scan >> 8) & !1 == 0 {
+                    let vk = (scan & 0xff) as u8;
+                    let shift = (scan >> 8) & 1 == 1 && !event.shift;
+                    match event.event_type {
+                        KeyboardEventType::DOWN => {
+                            if shift {
+                                send_vk(VK_SHIFT as u8, true);
+                            }
+                            send_vk(vk, true);
+                        }
+                        KeyboardEventType::UP => {
+                            send_vk(vk, false);
+                            if shift {
+                                send_vk(VK_SHIFT as u8, false);
+                            }
+                        }
+                        KeyboardEventType::REPEAT => send_vk(vk, true),
+                    }
+                    return;
+                }
+            }
+        }
         self.autopilot_device.send_keyboard_event(event);
     }
 

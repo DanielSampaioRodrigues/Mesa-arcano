@@ -1,3 +1,16 @@
+# Mesa Arcano
+
+Usa o iPad como mesa digitalizadora com tela para o Windows. É uma versão modificada do
+[Weylus](https://github.com/H-M-H/Weylus), de H-M-H, sob a mesma licença (AGPL 3 ou posterior).
+
+Mudanças desta versão, de 17/12/2026: interface em português com visual próprio, QR code e endereço no
+Windows, código de acesso automático, barra de atalhos para Photoshop e Illustrator, atalhos
+enviados como teclas de verdade, reconexão automática e memória do monitor escolhido.
+
+Versão de teste: ainda falta validar a captura de tela e a caneta em um PC com Windows e um iPad reais.
+
+---
+
 # Weylus
 ![Build](https://github.com/H-M-H/Weylus/workflows/Build/badge.svg)
 
