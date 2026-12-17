@@ -1,5 +1,6 @@
 use winapi::shared::minwindef::DWORD;
 use winapi::shared::windef::{HWND, POINT};
+use winapi::um::processthreadsapi::GetCurrentThreadId;
 use winapi::um::winuser::*;
 
 use tracing::warn;
@@ -20,12 +21,56 @@ fn send_vk(vk: u8, down: bool) {
     }
 }
 
+/// Janela principal a que pertence o que está neste ponto da tela.
+fn janela_no_ponto(x: i32, y: i32) -> HWND {
+    unsafe {
+        let h = WindowFromPoint(POINT { x, y });
+        if h.is_null() {
+            h
+        } else {
+            GetAncestor(h, GA_ROOTOWNER)
+        }
+    }
+}
+
+/// Os atalhos vão para a janela ativa do PC. Antes de mandar, ativa o programa em que a pessoa
+/// desenhou por último, para a letra não cair em outra janela. Devolve false se não conseguir.
+fn ativar_janela(alvo: HWND) -> bool {
+    unsafe {
+        let ativa = || {
+            let h = GetForegroundWindow();
+            !h.is_null() && GetAncestor(h, GA_ROOTOWNER) == alvo
+        };
+        if ativa() {
+            return true;
+        }
+        let nossa = GetCurrentThreadId();
+        let outra = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+        let ligou = outra != 0 && outra != nossa && AttachThreadInput(nossa, outra, 1) != 0;
+        BringWindowToTop(alvo);
+        SetForegroundWindow(alvo);
+        if ligou {
+            AttachThreadInput(nossa, outra, 0);
+        }
+        for _ in 0..20 {
+            if ativa() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+}
+
 pub struct WindowsInput {
     capturable: Box<dyn Capturable>,
     autopilot_device: AutoPilotDevice,
     pointer_device_handle: *mut HSYNTHETICPOINTERDEVICE__,
     touch_device_handle: *mut HSYNTHETICPOINTERDEVICE__,
     multitouch_map: std::collections::HashMap<i64, POINTER_TYPE_INFO>,
+    janela_do_desenho: HWND,
+    // o programa não pôde ser ativado: as teclas são descartadas
+    bloqueado: bool,
 }
 
 impl WindowsInput {
@@ -38,6 +83,8 @@ impl WindowsInput {
                 pointer_device_handle: CreateSyntheticPointerDevice(PT_PEN, 1, 1),
                 touch_device_handle: CreateSyntheticPointerDevice(PT_TOUCH, 5, 1),
                 multitouch_map: std::collections::HashMap::new(),
+                janela_do_desenho: std::ptr::null_mut(),
+                bloqueado: false,
             }
         }
     }
@@ -63,6 +110,13 @@ impl InputDevice for WindowsInput {
             (event.x * width as f64) as i32 + offset_x,
             (event.y * height as f64) as i32 + offset_y,
         );
+        if let PointerEventType::DOWN = event.event_type {
+            // left/top: posição do monitor na área de trabalho, com todos os monitores
+            self.janela_do_desenho = janela_no_ponto(
+                (event.x * width as f64) as i32 + left,
+                (event.y * height as f64) as i32 + top,
+            );
+        }
         let mut pointer_flags = match event.event_type {
             PointerEventType::DOWN => {
                 POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_DOWN
@@ -222,6 +276,19 @@ impl InputDevice for WindowsInput {
     }
 
     fn send_keyboard_event(&mut self, event: &KeyboardEvent) {
+        if let KeyboardEventType::DOWN = event.event_type {
+            let alvo = self.janela_do_desenho;
+            let antes = self.bloqueado;
+            self.bloqueado =
+                !alvo.is_null() && unsafe { IsWindow(alvo) } != 0 && !ativar_janela(alvo);
+            if self.bloqueado && !antes {
+                warn!("Não consegui ativar o programa do desenho. Toque nele com a caneta e tente de novo.");
+            }
+        }
+        // O "soltou" sempre passa, para nenhuma tecla ficar presa.
+        if self.bloqueado && !matches!(event.event_type, KeyboardEventType::UP) {
+            return;
+        }
         // O autopilot manda letras como texto Unicode, e aí atalhos como Ctrl+Z não são
         // reconhecidos. Aqui a letra vai como tecla de verdade, no layout do teclado do PC.
         let mut chars = event.key.encode_utf16();

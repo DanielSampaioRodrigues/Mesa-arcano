@@ -211,6 +211,7 @@ class Settings {
         this.checks.get("enable_mouse").onchange = upd_pointer;
         this.checks.get("enable_stylus").onchange = upd_pointer;
         this.checks.get("enable_touch").onchange = upd_pointer;
+        this.checks.get("travar_giro").onchange = () => this.save_settings();
 
         this.checks.get("energysaving").onchange = (e) => {
             this.save_settings();
@@ -817,6 +818,8 @@ class PointerHandler {
         }
         if (this.pointerTypes.includes(event.pointerType)) {
             let rect = (event.target as HTMLElement).getBoundingClientRect();
+            if (event.pointerType == "touch" && pinca.tratar(event, event_type, rect, this.webSocket))
+                return;
             const events = event_type === "pointermove" && typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [event];
             for (let event of events) {
                 this.webSocket.send(
@@ -1229,3 +1232,87 @@ function montar_barra(webSocket: WebSocket) {
         dica.classList.add("hide");
     };
 }
+
+// Pinça sem giro: com dois dedos na tela, as posições enviadas ao PC seguem o centro e a
+// abertura dos dedos, mas mantêm o ângulo do começo do gesto. Um dedo só passa direto.
+class Pinca {
+    dedos = new Map<number, PointerEvent>();
+    par: number[] = null;
+    angulo = 0;
+    // dedos que participaram do gesto (ou chegaram depois) e ainda não saíram da tela
+    ignorados = new Set<number>();
+
+    /** Devolve true quando o evento já foi resolvido aqui. */
+    tratar(e: PointerEvent, tipo: string, rect: DOMRect, webSocket: WebSocket): boolean {
+        let id = e.pointerId;
+        switch (tipo) {
+            case "pointerdown":
+                // O primeiro dedo de um novo gesto zera qualquer sobra do anterior.
+                if (e.isPrimary) {
+                    this.dedos.clear();
+                    this.ignorados.clear();
+                    this.par = null;
+                }
+                if (this.par || this.ignorados.size) {
+                    this.ignorados.add(id);
+                    return true;
+                }
+                this.dedos.set(id, e);
+                if (this.dedos.size == 2 && settings.checks.get("travar_giro").checked) {
+                    this.par = [...this.dedos.keys()];
+                    let [a, b] = this.par.map((i) => this.dedos.get(i));
+                    this.angulo = Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX);
+                }
+                return false;
+            case "pointermove":
+                if (this.ignorados.has(id))
+                    return true;
+                if (this.dedos.has(id))
+                    this.dedos.set(id, e);
+                if (!this.par)
+                    return false;
+                this.enviar("pointermove", rect, webSocket);
+                return true;
+            case "pointerup":
+            case "pointercancel":
+                if (this.ignorados.has(id))
+                    return true;
+                if (!this.par) {
+                    this.dedos.delete(id);
+                    return false;
+                }
+                // Solta os dois juntos; o dedo que sobrou não pode virar um arrasto.
+                this.enviar(tipo, rect, webSocket);
+                for (let i of this.par)
+                    this.ignorados.add(i);
+                this.par = null;
+                this.dedos.clear();
+                return true;
+            case "pointerleave":
+                this.dedos.delete(id);
+                return this.ignorados.delete(id);
+            default:
+                return this.ignorados.has(id);
+        }
+    }
+
+    enviar(tipo: string, rect: DOMRect, webSocket: WebSocket) {
+        let [a, b] = this.par.map((i) => this.dedos.get(i));
+        let cx = (a.clientX + b.clientX) / 2, cy = (a.clientY + b.clientY) / 2;
+        let meia = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) / 2;
+        let dx = Math.cos(this.angulo) * meia, dy = Math.sin(this.angulo) * meia;
+        for (let [e, lado] of [[a, -1], [b, 1]] as [PointerEvent, number][]) {
+            let solto = tipo != "pointermove";
+            let copia = {
+                pointerId: e.pointerId, timeStamp: e.timeStamp, isPrimary: e.isPrimary,
+                pointerType: "touch", button: solto ? 0 : -1, buttons: solto ? 0 : 1,
+                clientX: cx + lado * dx, clientY: cy + lado * dy,
+                pressure: solto ? 0 : e.pressure, tiltX: 0, tiltY: 0, twist: 0,
+                width: e.width, height: e.height
+            } as PointerEvent;
+            webSocket.send(JSON.stringify({ "PointerEvent": new PEvent(tipo, copia, rect) }));
+        }
+    }
+}
+
+const pinca = new Pinca();
